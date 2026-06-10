@@ -1457,6 +1457,50 @@
     loadTomorrow();
   });
 
+  // ─── Background sync (cross-device) ───────────────────────────────────────
+  let _syncing = false;
+
+  async function syncFromSupabase() {
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      const [daysData, stateData] = await Promise.all([
+        sbSelectAll('goal_days'),
+        sbSelectAll('app_state'),
+      ]);
+
+      let changed = false;
+
+      (daysData || []).forEach(row => {
+        const key   = 'goals:' + row.date;
+        const fresh = JSON.stringify(row.goals);
+        if (JSON.stringify(memStore[key]) !== fresh) {
+          memStore[key] = row.goals;
+          changed = true;
+        }
+      });
+
+      (stateData || []).forEach(row => {
+        const fresh = JSON.stringify(row.value);
+        if (JSON.stringify(memStore[row.key]) !== fresh) {
+          memStore[row.key] = row.value;
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        loadToday();
+        loadTomorrow();
+        renderStreak();
+        tick(true);
+      }
+    } catch (err) {
+      console.warn('Background sync failed:', err);
+    } finally {
+      _syncing = false;
+    }
+  }
+
   // ─── Init ──────────────────────────────────────────────────────────────────
   async function init() {
     try {
@@ -1483,6 +1527,14 @@
     updateDayBar();
     setInterval(updateDayBar, 60 * 1000);
     startTicker();
+
+    // Poll every 30 seconds
+    setInterval(syncFromSupabase, 30 * 1000);
+
+    // Sync immediately when tab becomes visible (switching between devices/tabs)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') syncFromSupabase();
+    });
 
     // Fade out loading overlay
     const overlay = document.getElementById('loadingOverlay');
